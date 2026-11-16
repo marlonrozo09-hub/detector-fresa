@@ -3,20 +3,22 @@ import cv2
 import numpy as np
 import pandas as pd
 import joblib
+import base64
+from io import BytesIO
+from datetime import datetime
 from PIL import Image
 from skimage.feature import graycomatrix, graycoprops
 
-# 1. Configuración de página
+# 1. CONFIGURACIÓN DE PÁGINA INSTITUCIONAL UNAD / SIPROINT
 st.set_page_config(
     page_title="Clasificador KNN Hojas de Fresa - Pamplona",
     page_icon="🍓",
     layout="wide"
 )
 
-# 2. Inyección de estilos CSS: Color oscuro tecnológico y acentos neón
+# 2. INYECCIÓN DE ESTILOS CSS (PALETA TECNOLÓGICA OSCURA CON ACENTOS CIAN)
 st.markdown("""
     <style>
-    /* Estilos generales y fondo del banner principal */
     .header-box {
         background: linear-gradient(135deg, #09111e 0%, #102a43 60%, #1e3a5f 100%);
         border: 1px solid #1f3a5f;
@@ -24,40 +26,34 @@ st.markdown("""
         padding: 24px 28px;
         border-radius: 12px;
         color: #ffffff;
-        margin-bottom: 25px;
+        margin-bottom: 20px;
         box-shadow: 0 8px 24px rgba(0, 245, 212, 0.12);
     }
     .header-box h1 {
         color: #00f5d4 !important;
-        font-size: 2.1rem;
+        font-size: 2.0rem;
         font-weight: 700;
         margin-bottom: 6px;
     }
     .header-box h3 {
         color: #e2e8f0 !important;
-        font-size: 1.15rem;
+        font-size: 1.1rem;
         font-weight: 500;
-        margin-top: 0px;
         margin-bottom: 6px;
     }
     .header-box p {
         color: #94a3b8 !important;
-        font-size: 0.95rem;
-        margin-bottom: 0px;
+        font-size: 0.92rem;
     }
-
-    /* Caja de diagnóstico principal */
     .resultado-card {
         background: #0f172a;
         border: 1px solid #1e293b;
-        border-left: 6px solid #00f5d4;
         padding: 18px 22px;
         border-radius: 10px;
         margin-bottom: 20px;
-        box-shadow: 0 4px 16px rgba(0,0,0,0.3);
     }
     .resultado-label {
-        font-size: 0.85rem;
+        font-size: 0.82rem;
         color: #00b4d8;
         font-weight: 700;
         text-transform: uppercase;
@@ -65,30 +61,63 @@ st.markdown("""
     }
     .resultado-valor {
         color: #f8fafc;
-        font-size: 1.85rem;
+        font-size: 1.8rem;
         font-weight: 700;
         margin-top: 4px;
     }
-
-    /* Filas de patologías */
-    .fila-patologia {
-        background: #0f172a;
-        border: 1px solid #1e293b;
+    .protocol-banner {
+        background: rgba(2, 132, 199, 0.12);
+        border: 1px solid #0284c7;
+        border-left: 5px solid #38bdf8;
+        padding: 14px 18px;
         border-radius: 8px;
-        padding: 10px 14px;
-        margin-bottom: 8px;
+        margin-bottom: 18px;
+        font-size: 0.92rem;
     }
     </style>
 """, unsafe_allow_html=True)
 
-# 3. Barra lateral con tu información intacta
+# 3. VENTANA EMERGENTE (MODAL) DE ADVERTENCIA Y PARÁMETROS DE CAPTURA FOTOGRÁFICA
+@st.dialog("⚠️ Protocolo Obligatorio de Captura Fotográfica", width="large")
+def mostrar_advertencia_captura():
+    st.markdown("""
+    Antes de capturar o cargar la fotografía de la hoja de fresa (*Fragaria × ananassa*), asegúrese de cumplir estrictamente con los siguientes **5 parámetros técnicos** para garantizar la precisión del algoritmo **KNN**:
+    """)
+    
+    st.info("""
+    1. **📐 Ángulo Cenital (90°):** Ubique la cámara completamente paralela y perpendicular al plano horizontal de la hoja (toma cenital directa).
+    2. **📏 Distancia Focal (20 cm ± 2 cm):** Mantenga el lente a una distancia aproximada de **20 centímetros**, logrando que el foliolo ocupe al menos el **70 % del encuadre**.
+    3. **⬜ Fondo Blanco Mate Antirreflejo:** Coloque una cartulina u hoja blanca opaca detrás de la hoja para aislarla del suelo, sombras y malezas.
+    4. **☀️ Iluminación Natural Difusa:** Realice la toma preferiblemente entre **9:00 a.m. – 11:30 a.m.** o **2:00 p.m. – 4:00 p.m.** Evite el sol directo de mediodía o el uso de flash que genere brillos especulares.
+    5. **🔍 Enfoque Nítido:** Toque la pantalla sobre la lesión o el centro de la lámina foliar antes de disparar para evitar desenfoque de movimiento.
+    """)
+
+    st.warning("Nota: Las fotografías borrosas, con fondos complejos o iluminación deficiente pueden ser clasificadas como **No reconocida / Dudosa**.")
+
+    if st.button("✅ Entendido, cumpliré con los parámetros", type="primary", use_container_width=True):
+        st.session_state["protocolo_aceptado"] = True
+        st.rerun()
+
+# Mostrar automáticamente la ventana de advertencia la primera vez que ingresa el usuario
+if "protocolo_aceptado" not in st.session_state:
+    st.session_state["protocolo_aceptado"] = False
+
+if not st.session_state["protocolo_aceptado"]:
+    mostrar_advertencia_captura()
+
+# 4. BARRA LATERAL TÉCNICA E INSTITUCIONAL
 with st.sidebar:
     st.title("Semillero SIPROINT - UNAD")
     st.markdown("**Proyecto de Grado:**")
-    st.markdown("Clasificador de imágenes de la hoja de fresa para determinar enfermedades como la viruela, antracnosis, oídio o desconocidas, usando el algoritmo KNN a campo abierto en Pamplona, Norte de Santander.")
+    st.markdown("Clasificador de imágenes foliares en fresa")
     st.markdown("**Ubicación:** Pamplona, Norte de Santander")
     st.markdown("**Algoritmo:** K-Nearest Neighbors (KNN)")
     st.markdown("**Descriptores:** Color (HSV) + Textura (GLCM)")
+    st.divider()
+    
+    if st.button("📋 Ver Guía de Toma de Foto", use_container_width=True):
+        mostrar_advertencia_captura()
+
     st.divider()
     st.subheader("Categorías de Referencia")
     st.markdown("""
@@ -99,9 +128,9 @@ with st.sidebar:
     - ❓ **No reconocida / Dudosa**
     """)
     st.divider()
-    st.caption("Prototipo de clasificación foliar desarrollado con fines de investigación.")
+    st.caption("Prototipo desarrollado por Marlon Ivan Rozo Torres — ECBTI UNAD.")
 
-# 4. Banner superior con tus títulos oficiales y el nuevo estilo de color
+# 5. BANNER PRINCIPAL
 st.markdown("""
     <div class="header-box">
         <h1>🍓 Clasificador de Imágenes de la Hoja de Fresa</h1>
@@ -110,7 +139,14 @@ st.markdown("""
     </div>
 """, unsafe_allow_html=True)
 
-# 5. Carga de los archivos serializados
+# Recordatorio compacto permanente sobre el cargador
+st.markdown("""
+    <div class="protocol-banner">
+        <strong>📸 Recordatorio de Captura:</strong> Toma cenital a <strong>90°</strong> | Distancia de <strong>20 cm</strong> | <strong>Fondo blanco mate</strong> | Luz natural sin flash ni sombras fuertes.
+    </div>
+""", unsafe_allow_html=True)
+
+# 6. CARGA DE MODELOS SERIALIZADOS (.pkl)
 @st.cache_resource
 def cargar_archivos():
     modelo = joblib.load("modelo_knn_fresa.pkl")
@@ -124,7 +160,7 @@ except Exception as e:
     st.error(f"Error al cargar los archivos .pkl: {e}")
     st.stop()
 
-# 6. Pipeline de procesamiento
+# 7. PIPELINE DE PROCESAMIENTO DIGITAL DE IMÁGENES
 def segmentar_hoja(img_rgb):
     hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)
     lim_inf = np.array([15, 30, 30])
@@ -161,7 +197,92 @@ def extraer_vector(img_rgb):
     nombres = ['H Media', 'H Desv', 'S Media', 'S Desv', 'V Media', 'V Desv', 'Contraste', 'Disimilitud', 'Homogeneidad', 'Energía', 'Correlación']
     return vector, nombres
 
-# 7. Interfaz de carga
+# 8. FUNCIÓN DE GENERACIÓN DE REPORTE TÉCNICO CON IMAGEN, FECHA Y RESULTADO (FILA 25)
+def generar_reporte_html(imagen_pil, nombre_archivo, fecha_hora, diagnostico, resultados_dict, df_descriptores):
+    # Convertir imagen a Base64 para incrustarla directamente en el reporte descargable
+    buffered = BytesIO()
+    img_thumb = imagen_pil.copy()
+    img_thumb.thumbnail((420, 420))
+    img_thumb.save(buffered, format="JPEG", quality=85)
+    img_b64 = base64.b64encode(buffered.getvalue()).decode()
+
+    filas_prob = ""
+    for cat, prob in resultados_dict.items():
+        filas_prob += f"<tr><td>{cat}</td><td><strong>{prob:.1f}%</strong></td></tr>"
+
+    filas_desc = ""
+    for _, row in df_descriptores.iterrows():
+        filas_desc += f"<tr><td>{row['Descriptor']}</td><td>{row['Valor Obtenido']}</td></tr>"
+
+    color_estado = "#16a34a" if "sana" in diagnostico.lower() else "#dc2626"
+
+    html = f"""<!DOCTYPE html>
+    <html lang="es">
+    <head>
+        <meta charset="UTF-8">
+        <title>Reporte de Diagnóstico Foliar - UNAD SIPROINT</title>
+        <style>
+            body {{ font-family: Arial, sans-serif; color: #1e293b; margin: 30px; line-height: 1.5; }}
+            .header {{ border-bottom: 3px solid #003366; padding-bottom: 12px; margin-bottom: 20px; }}
+            .header h1 {{ color: #003366; margin: 0; font-size: 20px; }}
+            .header p {{ margin: 4px 0 0 0; color: #475569; font-size: 13px; }}
+            .meta-box {{ background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px 16px; border-radius: 6px; margin-bottom: 20px; font-size: 13px; }}
+            .diag-box {{ border-left: 6px solid {color_estado}; background: #f1f5f9; padding: 14px 18px; margin-bottom: 20px; }}
+            .diag-box h2 {{ margin: 0; color: {color_estado}; font-size: 22px; }}
+            .grid {{ display: flex; gap: 24px; align-items: flex-start; margin-bottom: 20px; }}
+            .img-container img {{ border: 1px solid #94a3b8; border-radius: 6px; max-width: 300px; }}
+            table {{ width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 18px; }}
+            th, td {{ border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }}
+            th {{ background-color: #003366; color: #ffffff; }}
+            .footer {{ margin-top: 30px; font-size: 11px; color: #64748b; border-top: 1px solid #cbd5e1; padding-top: 10px; text-align: center; }}
+        </style>
+    </head>
+    <body>
+        <div class="header">
+            <h1>UNIVERSIDAD NACIONAL ABIERTA Y A DISTANCIA – UNAD</h1>
+            <p>Semillero de Investigación SIPROINT “Smart Project for Life” | Ingeniería de Telecomunicaciones – CEAD Pamplona</p>
+        </div>
+
+        <div class="meta-box">
+            <strong>Fecha y Hora de Evaluación:</strong> {fecha_hora}<br>
+            <strong>Archivo Analizado:</strong> {nombre_archivo}<br>
+            <strong>Modelo de Clasificación:</strong> K-Nearest Neighbors (KNN, k=5, Distancia Euclidiana, 11 Descriptores HSV + GLCM)
+        </div>
+
+        <div class="diag-box">
+            <span style="font-size:12px; text-transform:uppercase; color:#475569; font-weight:bold;">Resultado del Diagnóstico Fitosanitario</span>
+            <h2>{diagnostico}</h2>
+        </div>
+
+        <div class="grid">
+            <div class="img-container">
+                <p style="margin-top:0; font-weight:bold; font-size:13px;">Muestra Foliar Evaluada:</p>
+                <img src="data:image/jpeg;base64,{img_b64}" alt="Hoja analizada">
+            </div>
+            <div style="flex: 1;">
+                <p style="margin-top:0; font-weight:bold; font-size:13px;">Distribución de Concordancia por Categoría:</p>
+                <table>
+                    <thead><tr><th>Categoría Fitosanitaria</th><th>Nivel de Concordancia</th></tr></thead>
+                    <tbody>{filas_prob}</tbody>
+                </table>
+            </div>
+        </div>
+
+        <p style="font-weight:bold; font-size:13px;">Vector de Características Extraído (Color HSV y Textura GLCM):</p>
+        <table>
+            <thead><tr><th>Descriptor Matemático</th><th>Valor Calculado</th></tr></thead>
+            <tbody>{filas_desc}</tbody>
+        </table>
+
+        <div class="footer">
+            Reporte generado automáticamente por el Prototipo Clasificador Foliar KNN (Pamplona, Norte de Santander).<br>
+            Este resultado constituye una herramienta de apoyo preliminar y no reemplaza el concepto de un ingeniero agrónomo colegiado.
+        </div>
+    </body>
+    </html>"""
+    return html
+
+# 9. CARGA DE IMAGEN, CLASIFICACIÓN Y GENERACIÓN DE REPORTE
 archivo_subido = st.file_uploader(
     "Cargue o capture una fotografía de la hoja (.jpg, .jpeg, .png)",
     type=["jpg", "jpeg", "png"]
@@ -170,12 +291,14 @@ archivo_subido = st.file_uploader(
 if archivo_subido is not None:
     imagen_pil = Image.open(archivo_subido).convert('RGB')
     img_np = np.array(imagen_pil)
+    fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     col1, col2 = st.columns([1, 1.2], gap="large")
 
     with col1:
         st.subheader("Hoja Ingresada")
         st.image(imagen_pil, use_container_width=True)
+        st.caption(f"Capturada / cargada el: {fecha_actual}")
 
     with st.spinner("Extrayendo descriptores y clasificando con KNN..."):
         descriptores, nombres_desc = extraer_vector(img_np)
@@ -185,10 +308,9 @@ if archivo_subido is not None:
         clases_modelo = list(modelo.classes_)
 
     with col2:
-        # Diagnóstico principal en tarjeta con borde neón
         color_borde = "#00f5d4" if "sana" in prediccion.lower() else "#ff0054"
         st.markdown(f"""
-            <div class="resultado-card" style="border-left-color: {color_borde};">
+            <div class="resultado-card" style="border-left: 6px solid {color_borde};">
                 <div class="resultado-label">Diagnóstico Principal Emitido</div>
                 <div class="resultado-valor" style="color: {color_borde};">{prediccion}</div>
             </div>
@@ -196,7 +318,6 @@ if archivo_subido is not None:
 
         st.subheader("Nivel de concordancia por categoría:")
 
-        # Las 5 categorías oficiales completas
         todas_las_categorias = [
             ("Sana", "🟢"),
             ("Viruela", "🟣"),
@@ -206,6 +327,7 @@ if archivo_subido is not None:
         ]
 
         dict_modelo = {cls: prob * 100 for cls, prob in zip(clases_modelo, probabilidades)}
+        resultados_ordenados = {}
 
         for cat, emoji in todas_las_categorias:
             prob_calculada = 0.0
@@ -213,6 +335,7 @@ if archivo_subido is not None:
                 if cat.lower() in k.lower():
                     prob_calculada = v
                     break
+            resultados_ordenados[cat] = prob_calculada
 
             col_texto, col_valor = st.columns([3, 1])
             with col_texto:
@@ -223,10 +346,31 @@ if archivo_subido is not None:
 
     st.divider()
 
-    # Detalle de los 11 descriptores
+    df_desc = pd.DataFrame({
+        "Descriptor": nombres_desc,
+        "Valor Obtenido": [round(val, 4) for val in descriptores]
+    })
+
     with st.expander("Ver vector de características extraído (11 descriptores)"):
-        df_desc = pd.DataFrame({
-            "Descriptor": nombres_desc,
-            "Valor Obtenido": [round(val, 4) for val in descriptores]
-        })
         st.dataframe(df_desc, use_container_width=True)
+
+    # 10. BOTÓN DE DESCARGA DEL REPORTE TÉCNICO (FILA 25 DEL CRONOGRAMA)
+    st.subheader("📄 Exportar Reporte de Diagnóstico")
+    reporte_html = generar_reporte_html(
+        imagen_pil=imagen_pil,
+        nombre_archivo=archivo_subido.name,
+        fecha_hora=fecha_actual,
+        diagnostico=prediccion,
+        resultados_dict=resultados_ordenados,
+        df_descriptores=df_desc
+    )
+
+    nombre_salida = f"Reporte_Fresa_{datetime.now().strftime('%Y%m%d_%H%M%S')}.html"
+    st.download_button(
+        label="⬇️ Descargar Reporte Técnico (Imagen + Fecha + Resultado)",
+        data=reporte_html.encode("utf-8"),
+        file_name=nombre_salida,
+        mime="text/html",
+        type="primary",
+        use_container_width=True
+    )
