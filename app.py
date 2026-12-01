@@ -7,11 +7,10 @@ import base64
 from io import BytesIO
 from datetime import datetime
 from PIL import Image
-from skimage.feature import graycomatrix, graycoprops
 
 # 1. CONFIGURACIÓN DE PÁGINA INSTITUCIONAL UNAD / SIPROINT
 st.set_page_config(
-    page_title="Clasificador de imágenes de la hoja de fresa para determinar enfermedades como la viruela, antracnosis, oídio o no reconocida, mediante el algoritmo KNN a campo abierto en Pamplona, Norte de Santander",
+    page_title="Clasificador KNN Hojas de Fresa - Pamplona",
     page_icon="🍓",
     layout="wide"
 )
@@ -82,8 +81,8 @@ with st.sidebar:
     st.title("Semillero SIPROINT - UNAD")
     st.markdown("**Proyecto de Grado:** Clasificador de imágenes foliares en fresa")
     st.markdown("**Ubicación:** Pamplona, Norte de Santander")
-    st.markdown("**Algoritmo:** K-Nearest Neighbors (KNN)")
-    st.markdown("**Descriptores:** Color (HSV) + Textura (GLCM)")
+    st.markdown("**Algoritmo:** K-Nearest Neighbors (KNN, k=7, Manhattan)")
+    st.markdown("**Descriptores:** Color (HSV) + Textura (GLCM) + Lesión")
     st.divider()
     if st.button("📋 Ver Guía de Toma de Foto", use_container_width=True):
         mostrar_advertencia_captura()
@@ -91,7 +90,7 @@ with st.sidebar:
     st.subheader("Categorías de Referencia")
     st.markdown("""
     - 🟢 **Sana**
-    - 🟣 **Viruela** (*Ramularia tulasnei*)
+    - 🟣 **Viruela** (*Mycosphaerella fragariae*)
     - 🟤 **Antracnosis** (*Colletotrichum spp.*)
     - ⚪ **Oídio** (*Podosphaera aphanis*)
     - ❓ **No reconocida / Dudosa**
@@ -123,54 +122,117 @@ def cargar_archivos():
 
 try:
     modelo, scaler = cargar_archivos()
-    st.sidebar.success("Modelo KNN activo y conectado")
+    st.sidebar.success("Modelo KNN Optimizado activo (14D)")
 except Exception as e:
     st.error(f"Error al cargar los archivos .pkl: {e}")
     st.stop()
 
-# 7. PIPELINE DE PROCESAMIENTO Y VALIDACIÓN DE TEJIDO FOLIAR
-def segmentar_hoja(img_rgb):
+# 7. EXTRACCIÓN DE TEXTURA GLCM (NUMPY PURO) Y VECTOR OPTIMIZADO DE 14 CARACTERÍSTICAS
+def calcular_glcm_haralick_numpy(img_cuantizada, levels=64):
+    desplazamientos = [(0, 1), (-1, 1), (-1, 0), (-1, -1)]
+    contrastes, disimilitudes, homogeneidades, energias, correlaciones = [], [], [], [], []
+
+    i_idx, j_idx = np.ogrid[0:levels, 0:levels]
+    diff_sq = (i_idx - j_idx) ** 2
+    diff_abs = np.abs(i_idx - j_idx)
+    hom_weights = 1.0 / (1.0 + diff_sq)
+
+    H, W = img_cuantizada.shape
+    for dy, dx in desplazamientos:
+        y0, y1 = max(0, -dy), min(H, H - dy)
+        x0, x1 = max(0, -dx), min(W, W - dx)
+        src = img_cuantizada[y0:y1, x0:x1].ravel()
+        dst = img_cuantizada[y0 + dy:y1 + dy, x0 + dx:x1 + dx].ravel()
+
+        glcm = np.zeros((levels, levels), dtype=np.float64)
+        np.add.at(glcm, (src, dst), 1.0)
+        glcm = glcm + glcm.T
+        suma = glcm.sum()
+        if suma > 0:
+            glcm /= suma
+
+        contrastes.append(np.sum(glcm * diff_sq))
+        disimilitudes.append(np.sum(glcm * diff_abs))
+        homogeneidades.append(np.sum(glcm * hom_weights))
+        energias.append(np.sqrt(np.sum(glcm ** 2)))
+
+        pi = np.sum(glcm, axis=1)
+        pj = np.sum(glcm, axis=0)
+        vals = np.arange(levels, dtype=np.float64)
+        mu_i, mu_j = np.sum(vals * pi), np.sum(vals * pj)
+        std_i = np.sqrt(np.sum(((vals - mu_i) ** 2) * pi))
+        std_j = np.sqrt(np.sum(((vals - mu_j) ** 2) * pj))
+        if std_i > 1e-12 and std_j > 1e-12:
+            cov = np.sum(glcm * ((i_idx - mu_i) * (j_idx - mu_j)))
+            correlaciones.append(cov / (std_i * std_j))
+        else:
+            correlaciones.append(1.0)
+
+    return (
+        float(np.mean(contrastes)),
+        float(np.mean(disimilitudes)),
+        float(np.mean(homogeneidades)),
+        float(np.mean(energias)),
+        float(np.mean(correlaciones)),
+    )
+
+def segmentar_hoja_completa(img_rgb):
     hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)
-    # Rango cromático de tejido vegetal (verde sano, amarillento clorótico y tonos foliares)
-    lim_inf = np.array([18, 35, 30])
-    lim_sup = np.array([92, 255, 255])
-    mascara = cv2.inRange(hsv, lim_inf, lim_sup)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    mascara = cv2.morphologyEx(mascara, cv2.MORPH_CLOSE, kernel, iterations=2)
+    m_verde_amarillo = cv2.inRange(hsv, np.array([15, 25, 20]), np.array([95, 255, 255]))
+    m_rojo1 = cv2.inRange(hsv, np.array([0, 30, 20]), np.array([15, 255, 255]))
+    m_rojo2 = cv2.inRange(hsv, np.array([165, 30, 20]), np.array([179, 255, 255]))
+    mascara = cv2.bitwise_or(m_verde_amarillo, cv2.bitwise_or(m_rojo1, m_rojo2))
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    mascara = cv2.morphologyEx(mascara, cv2.MORPH_CLOSE, kernel, iterations=3)
     mascara = cv2.morphologyEx(mascara, cv2.MORPH_OPEN, kernel, iterations=1)
     return mascara
 
-def extraer_vector(img_rgb):
+def extraer_vector_optimizado(img_rgb):
     img_redim = cv2.resize(img_rgb, (512, 512), interpolation=cv2.INTER_AREA)
-    mascara = segmentar_hoja(img_redim)
-    pixeles = mascara > 0
-    total_pixeles = 512 * 512
-    porcentaje_foliar = (np.sum(pixeles) / total_pixeles) * 100.0
+    hsv_check = cv2.cvtColor(img_redim, cv2.COLOR_RGB2HSV)
+    # Filtro estricto de tejido clorofílico/foliar para rechazar rostros, paredes u objetos ajenos
+    mascara_verde = cv2.inRange(hsv_check, np.array([22, 35, 30]), np.array([92, 255, 255]))
+    pct_vegetal = (np.sum(mascara_verde > 0) / float(512 * 512)) * 100.0
 
-    # Si hay menos del 8% de área vegetal, calculamos sobre toda la imagen solo para mostrar métricas,
-    # pero marcamos es_hoja_valida = False
-    es_hoja_valida = porcentaje_foliar >= 8.0
-    if np.sum(pixeles) < 1000:
+    mascara = segmentar_hoja_completa(img_redim)
+    pixeles = mascara > 0
+    total_foliar = float(np.sum(pixeles))
+    es_hoja_valida = (pct_vegetal >= 6.0) and (total_foliar >= 20000)
+
+    if total_foliar < 1000:
         pixeles = np.ones((512, 512), dtype=bool)
+        total_foliar = float(512 * 512)
 
     img_hsv = cv2.cvtColor(img_redim, cv2.COLOR_RGB2HSV)
-    h_media, h_std = float(np.mean(img_hsv[:, :, 0][pixeles])), float(np.std(img_hsv[:, :, 0][pixeles]))
-    s_media, s_std = float(np.mean(img_hsv[:, :, 1][pixeles])), float(np.std(img_hsv[:, :, 1][pixeles]))
-    v_media, v_std = float(np.mean(img_hsv[:, :, 2][pixeles])), float(np.std(img_hsv[:, :, 2][pixeles]))
+    H_f = img_hsv[:, :, 0][pixeles]
+    S_f = img_hsv[:, :, 1][pixeles]
+    V_f = img_hsv[:, :, 2][pixeles]
+
+    h_m, h_s = float(np.mean(H_f)), float(np.std(H_f))
+    s_m, s_s = float(np.mean(S_f)), float(np.std(S_f))
+    v_m, v_s = float(np.mean(V_f)), float(np.std(V_f))
 
     img_gris = cv2.cvtColor(img_redim, cv2.COLOR_RGB2GRAY)
-    cuantizada = (img_gris // 4).astype(np.uint8)
-    glcm = graycomatrix(cuantizada, distances=[1], angles=[0, np.pi/4, np.pi/2, 3*np.pi/4], levels=64, symmetric=True, normed=True)
+    img_gris_enmascarada = np.where(pixeles, img_gris, 0)
+    cuantizada = (img_gris_enmascarada // 4).astype(np.uint8)
+    contraste, disimilitud, homogeneidad, energia, correlacion = calcular_glcm_haralick_numpy(cuantizada, levels=64)
 
-    contraste    = float(np.mean(graycoprops(glcm, 'contrast')))
-    disimilitud  = float(np.mean(graycoprops(glcm, 'dissimilarity')))
-    homogeneidad = float(np.mean(graycoprops(glcm, 'homogeneity')))
-    energia      = float(np.mean(graycoprops(glcm, 'energy')))
-    correlacion  = float(np.mean(graycoprops(glcm, 'correlation')))
+    prop_rojiza = float(np.sum(((H_f < 22) | (H_f > 160)) & (V_f >= 65))) / total_foliar
+    prop_necrosis_oscura = float(np.sum(V_f < 65)) / total_foliar
+    prop_oidio_blanco = float(np.sum((S_f < 55) & (V_f > 155))) / total_foliar
 
-    vector = [h_media, h_std, s_media, s_std, v_media, v_std, contraste, disimilitud, homogeneidad, energia, correlacion]
-    nombres = ['H Media', 'H Desv', 'S Media', 'S Desv', 'V Media', 'V Desv', 'Contraste', 'Disimilitud', 'Homogeneidad', 'Energía', 'Correlación']
-    return vector, nombres, es_hoja_valida, porcentaje_foliar
+    vector = [
+        h_m, h_s, s_m, s_s, v_m, v_s,
+        contraste, disimilitud, homogeneidad, energia, correlacion,
+        prop_rojiza, prop_necrosis_oscura, prop_oidio_blanco
+    ]
+    nombres = [
+        'H Media', 'H Desv', 'S Media', 'S Desv', 'V Media', 'V Desv',
+        'Contraste GLCM', 'Disimilitud GLCM', 'Homogeneidad GLCM', 'Energía GLCM', 'Correlación GLCM',
+        'Prop. Halo Rojizo', 'Prop. Necrosis Oscura', 'Prop. Pulverulencia Oídio'
+    ]
+    return vector, nombres, es_hoja_valida, pct_vegetal
 
 # 8. FUNCIÓN DE GENERACIÓN DE REPORTE TÉCNICO
 def generar_reporte_html(imagen_pil, nombre_archivo, fecha_hora, diagnostico, resultados_dict, df_descriptores):
@@ -213,7 +275,7 @@ def generar_reporte_html(imagen_pil, nombre_archivo, fecha_hora, diagnostico, re
         <div class="meta-box">
             <strong>Fecha y Hora de Evaluación:</strong> {fecha_hora}<br>
             <strong>Origen / Archivo Analizado:</strong> {nombre_archivo}<br>
-            <strong>Modelo de Clasificación:</strong> K-Nearest Neighbors (KNN, k=5, Distancia Euclidiana, 11 Descriptores HSV + GLCM)
+            <strong>Modelo de Clasificación:</strong> K-Nearest Neighbors (KNN, k=7, Distancia Manhattan, 14 Descriptores HSV + GLCM + Lesión)
         </div>
         <div class="diag-box">
             <span style="font-size:12px; text-transform:uppercase; color:#475569; font-weight:bold;">Resultado del Diagnóstico Fitosanitario</span>
@@ -232,7 +294,7 @@ def generar_reporte_html(imagen_pil, nombre_archivo, fecha_hora, diagnostico, re
                 </table>
             </div>
         </div>
-        <p style="font-weight:bold; font-size:13px;">Vector de Características Extraído (Color HSV y Textura GLCM):</p>
+        <p style="font-weight:bold; font-size:13px;">Vector de Características Extraído (Color HSV, Textura GLCM y Lesión):</p>
         <table>
             <thead><tr><th>Descriptor Matemático</th><th>Valor Calculado</th></tr></thead>
             <tbody>{filas_desc}</tbody>
@@ -276,10 +338,9 @@ if imagen_fuente is not None:
         st.caption(f"Origen: {nombre_origen} | Fecha: {fecha_actual}")
 
     with st.spinner("Analizando tejido foliar y ejecutando KNN..."):
-        descriptores, nombres_desc, es_hoja_valida, pct_foliar = extraer_vector(img_np)
+        descriptores, nombres_desc, es_hoja_valida, pct_foliar = extraer_vector_optimizado(img_np)
         vector_escalado = scaler.transform([descriptores])
 
-        # Calcular distancia euclidiana promedio a los k vecinos más cercanos
         distancias, _ = modelo.kneighbors(vector_escalado)
         distancia_promedio = float(np.mean(distancias))
 
@@ -291,17 +352,14 @@ if imagen_fuente is not None:
             ("No reconocida / Dudosa", "❓")
         ]
 
-        # DOBLE FILTRO DE RECHAZO:
-        # 1) Si menos del 8% de la imagen corresponde a tejido foliar (ej. rostro, pared, objeto ajeno)
-        # 2) O si la distancia en el espacio Z-score supera 3.2 (muestra atípica fuera del dataset)
         motivo_rechazo = ""
         if not es_hoja_valida:
             prediccion = "No reconocida / Dudosa"
-            motivo_rechazo = f"No se detectó suficiente tejido foliar en la imagen (área vegetal: {pct_foliar:.1f}%, mínimo requerido: 8%)."
+            motivo_rechazo = f"No se detectó suficiente tejido foliar en la imagen (área vegetal: {pct_foliar:.1f}%, mínimo requerido: 6%)."
             resultados_ordenados = {cat: (100.0 if "no reconocida" in cat.lower() else 0.0) for cat, _ in todas_las_categorias}
-        elif distancia_promedio > 3.2:
+        elif distancia_promedio > 16.0:
             prediccion = "No reconocida / Dudosa"
-            motivo_rechazo = f"La imagen presenta características atípicas fuera del rango de entrenamiento (distancia euclidiana: {distancia_promedio:.2f})."
+            motivo_rechazo = f"La imagen presenta características atípicas fuera del rango de entrenamiento (distancia Manhattan: {distancia_promedio:.2f})."
             resultados_ordenados = {cat: (100.0 if "no reconocida" in cat.lower() else 0.0) for cat, _ in todas_las_categorias}
         else:
             prediccion = modelo.predict(vector_escalado)[0]
@@ -346,9 +404,9 @@ if imagen_fuente is not None:
         "Valor Obtenido": [round(val, 4) for val in descriptores]
     })
 
-    with st.expander("Ver vector de características extraído (11 descriptores)"):
+    with st.expander("Ver vector de características extraído (14 descriptores)"):
         st.dataframe(df_desc, use_container_width=True)
-        st.caption(f"Área foliar detectada: {pct_foliar:.2f}% | Distancia euclidiana media (k=5): {distancia_promedio:.3f}")
+        st.caption(f"Área foliar detectada: {pct_foliar:.2f}% | Distancia Manhattan media (k=7): {distancia_promedio:.3f}")
 
     st.subheader("📄 Exportar Reporte de Diagnóstico")
     reporte_html = generar_reporte_html(
