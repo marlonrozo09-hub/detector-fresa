@@ -81,7 +81,7 @@ st.markdown("""
 @st.dialog("⚠️ Protocolo Obligatorio de Captura Fotográfica", width="large")
 def mostrar_advertencia_captura():
     st.markdown("""
-    Antes de capturar o cargar la fotografía de la hoja de fresa (*Fragaria × ananassa*), asegúrese de cumplir estrictamente con los siguientes **5 parámetros técnicos** para garantizar la precisión del algoritmo **KNN**:
+    Antes de capturar con la cámara o cargar la fotografía de la hoja de fresa (*Fragaria × ananassa*), asegúrese de cumplir estrictamente con los siguientes **5 parámetros técnicos** para garantizar la precisión del algoritmo **KNN**:
     """)
     
     st.info("""
@@ -98,7 +98,6 @@ def mostrar_advertencia_captura():
         st.session_state["protocolo_aceptado"] = True
         st.rerun()
 
-# Mostrar automáticamente la ventana de advertencia la primera vez que ingresa el usuario
 if "protocolo_aceptado" not in st.session_state:
     st.session_state["protocolo_aceptado"] = False
 
@@ -109,7 +108,7 @@ if not st.session_state["protocolo_aceptado"]:
 with st.sidebar:
     st.title("Semillero SIPROINT - UNAD")
     st.markdown("**Proyecto de Grado:**")
-    st.markdown("Clasificador de imágenes de la hoja de fresa para determinar enfermedades como la viruela, antracnosis, oídio o no reconocida, mediante el algoritmo KNN a campo abierto en Pamplona, Norte de Santander")
+    st.markdown("Clasificador de imágenes foliares en fresa")
     st.markdown("**Ubicación:** Pamplona, Norte de Santander")
     st.markdown("**Algoritmo:** K-Nearest Neighbors (KNN)")
     st.markdown("**Descriptores:** Color (HSV) + Textura (GLCM)")
@@ -139,7 +138,6 @@ st.markdown("""
     </div>
 """, unsafe_allow_html=True)
 
-# Recordatorio compacto permanente sobre el cargador
 st.markdown("""
     <div class="protocol-banner">
         <strong>📸 Recordatorio de Captura:</strong> Toma cenital a <strong>90°</strong> | Distancia de <strong>20 cm</strong> | <strong>Fondo blanco mate</strong> | Luz natural sin flash ni sombras fuertes.
@@ -197,9 +195,8 @@ def extraer_vector(img_rgb):
     nombres = ['H Media', 'H Desv', 'S Media', 'S Desv', 'V Media', 'V Desv', 'Contraste', 'Disimilitud', 'Homogeneidad', 'Energía', 'Correlación']
     return vector, nombres
 
-# 8. FUNCIÓN DE GENERACIÓN DE REPORTE TÉCNICO CON IMAGEN, FECHA Y RESULTADO (FILA 25)
+# 8. FUNCIÓN DE GENERACIÓN DE REPORTE TÉCNICO CON IMAGEN, FECHA Y RESULTADO
 def generar_reporte_html(imagen_pil, nombre_archivo, fecha_hora, diagnostico, resultados_dict, df_descriptores):
-    # Convertir imagen a Base64 para incrustarla directamente en el reporte descargable
     buffered = BytesIO()
     img_thumb = imagen_pil.copy()
     img_thumb.thumbnail((420, 420))
@@ -245,7 +242,7 @@ def generar_reporte_html(imagen_pil, nombre_archivo, fecha_hora, diagnostico, re
 
         <div class="meta-box">
             <strong>Fecha y Hora de Evaluación:</strong> {fecha_hora}<br>
-            <strong>Archivo Analizado:</strong> {nombre_archivo}<br>
+            <strong>Origen / Archivo Analizado:</strong> {nombre_archivo}<br>
             <strong>Modelo de Clasificación:</strong> K-Nearest Neighbors (KNN, k=5, Distancia Euclidiana, 11 Descriptores HSV + GLCM)
         </div>
 
@@ -282,23 +279,40 @@ def generar_reporte_html(imagen_pil, nombre_archivo, fecha_hora, diagnostico, re
     </html>"""
     return html
 
-# 9. CARGA DE IMAGEN, CLASIFICACIÓN Y GENERACIÓN DE REPORTE
-archivo_subido = st.file_uploader(
-    "Cargue o capture una fotografía de la hoja (.jpg, .jpeg, .png)",
-    type=["jpg", "jpeg", "png"]
-)
+# 9. MÉTODO DE ADQUISICIÓN DE IMAGEN: CÁMARA EN VIVO O CARGA DE ARCHIVO
+tab_camara, tab_archivo = st.tabs(["📷 Tomar Foto con Cámara", "📁 Subir Imagen desde Galería / PC"])
 
-if archivo_subido is not None:
-    imagen_pil = Image.open(archivo_subido).convert('RGB')
+imagen_fuente = None
+nombre_origen = ""
+
+with tab_camara:
+    st.caption("Active su cámara, enfoque la hoja sobre el fondo blanco mate a 20 cm y presione el botón de captura.")
+    foto_camara = st.camera_input("Capturar fotografía de la hoja de fresa")
+    if foto_camara is not None:
+        imagen_fuente = foto_camara
+        nombre_origen = f"Captura_Camara_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+
+with tab_archivo:
+    archivo_subido = st.file_uploader(
+        "Seleccione una fotografía almacenada (.jpg, .jpeg, .png)",
+        type=["jpg", "jpeg", "png"]
+    )
+    if archivo_subido is not None and foto_camara is None:
+        imagen_fuente = archivo_subido
+        nombre_origen = archivo_subido.name
+
+# 10. PROCESAMIENTO, CLASIFICACIÓN Y GENERACIÓN DE REPORTE
+if imagen_fuente is not None:
+    imagen_pil = Image.open(imagen_fuente).convert('RGB')
     img_np = np.array(imagen_pil)
     fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     col1, col2 = st.columns([1, 1.2], gap="large")
 
     with col1:
-        st.subheader("Hoja Ingresada")
+        st.subheader("Hoja Evaluada")
         st.image(imagen_pil, use_container_width=True)
-        st.caption(f"Capturada / cargada el: {fecha_actual}")
+        st.caption(f"Origen: {nombre_origen} | Fecha: {fecha_actual}")
 
     with st.spinner("Extrayendo descriptores y clasificando con KNN..."):
         descriptores, nombres_desc = extraer_vector(img_np)
@@ -354,11 +368,10 @@ if archivo_subido is not None:
     with st.expander("Ver vector de características extraído (11 descriptores)"):
         st.dataframe(df_desc, use_container_width=True)
 
-    # 10. BOTÓN DE DESCARGA DEL REPORTE TÉCNICO (FILA 25 DEL CRONOGRAMA)
     st.subheader("📄 Exportar Reporte de Diagnóstico")
     reporte_html = generar_reporte_html(
         imagen_pil=imagen_pil,
-        nombre_archivo=archivo_subido.name,
+        nombre_archivo=nombre_origen,
         fecha_hora=fecha_actual,
         diagnostico=prediccion,
         resultados_dict=resultados_ordenados,
