@@ -11,7 +11,7 @@ from skimage.feature import graycomatrix, graycoprops
 
 # 1. CONFIGURACIÓN DE PÁGINA INSTITUCIONAL UNAD / SIPROINT
 st.set_page_config(
-    page_title="Clasificador KNN Hojas de Fresa - Pamplona",
+    page_title="Clasificador de imágenes de la hoja de fresa para determinar enfermedades como la viruela, antracnosis, oídio o no reconocida, mediante el algoritmo KNN a campo abierto en Pamplona, Norte de Santander",
     page_icon="🍓",
     layout="wide"
 )
